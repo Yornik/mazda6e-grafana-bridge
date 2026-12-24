@@ -273,7 +273,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "sum(mazda6e_charge_state{vin=~\"$vin\",state=\"charging\"}) + 2 * sum(mazda6e_charge_state{vin=~\"$vin\",state=\"completed\"}) + 3 * sum(mazda6e_charge_state{vin=~\"$vin\",state=\"paused\"}) + 4 * sum(mazda6e_charge_state{vin=~\"$vin\",state=\"unknown\"}) + 5 * sum(mazda6e_charge_state{vin=~\"$vin\",state=\"waiting\"})",
+          "expr": "sum(mazda6e_charge_state{vin=~\"$vin\",state=\"charging\"}) + 2 * sum(mazda6e_charge_state{vin=~\"$vin\",state=\"completed\"}) + 3 * sum(mazda6e_charge_state{vin=~\"$vin\",state=\"paused\"}) + 4 * sum(mazda6e_charge_state{vin=~\"$vin\",state=\"unknown\"}) + 5 * (sum(mazda6e_charge_state{vin=~\"$vin\",state=\"waiting\"}) or vector(0))",
           "refId": "A",
           "legendFormat": "__auto",
           "range": false,
@@ -1732,7 +1732,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Thresholds are a generic EV band (2.4\u20133.0 bar). Check the placard on the driver's door pillar for the car's own values.",
+      "description": "Thresholds are a generic EV band (2.4–3.0 bar). Check the placard on the driver's door pillar for the car's own values.",
       "gridPos": {
         "h": 8,
         "w": 8,
@@ -1971,7 +1971,7 @@
         "colorMode": "value",
         "graphMode": "none",
         "justifyMode": "auto",
-        "orientation": "horizontal",
+        "orientation": "auto",
         "textMode": "value_and_name",
         "wideLayout": true,
         "reduceOptions": {
@@ -2180,7 +2180,7 @@
           "color": {
             "mode": "palette-classic"
           },
-          "unit": "con\u03bcgm3",
+          "unit": "conμgm3",
           "custom": {
             "drawStyle": "line",
             "lineWidth": 2,
@@ -2389,7 +2389,7 @@
           "name": "OpenStreetMap",
           "config": {
             "url": "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-            "attribution": "\u00a9 OpenStreetMap contributors"
+            "attribution": "© OpenStreetMap contributors"
           }
         },
         "layers": [
@@ -2647,7 +2647,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "mazda6e_mqtt_connected",
+          "expr": "max(mazda6e_mqtt_connected)",
           "refId": "A",
           "legendFormat": "__auto",
           "range": false,
@@ -2694,7 +2694,7 @@
         "graphMode": "none",
         "justifyMode": "auto",
         "orientation": "auto",
-        "textMode": "auto",
+        "textMode": "value",
         "wideLayout": true,
         "reduceOptions": {
           "calcs": [
@@ -2707,7 +2707,7 @@
     },
     {
       "type": "timeseries",
-      "title": "Poll success",
+      "title": "Poll & MQTT status",
       "description": "",
       "id": 36,
       "datasource": {
