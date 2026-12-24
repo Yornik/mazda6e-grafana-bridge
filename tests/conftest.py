@@ -72,8 +72,15 @@ def _reset_metrics():
     for value in vars(metrics).values():
         if hasattr(value, "_metrics"):
             value.clear()
-    for gauge in (metrics.SCRAPE_SUCCESS, metrics.LAST_SUCCESS, metrics.VEHICLES):
+    for gauge in (
+        metrics.SCRAPE_SUCCESS,
+        metrics.LAST_SUCCESS,
+        metrics.VEHICLES,
+        metrics.MQTT_CONNECTED,
+        metrics.MQTT_LAST_REPORT,
+    ):
         gauge.set(0)
+    metrics.MQTT_REPORTS_TOTAL._value.set(0)
     yield
 
 

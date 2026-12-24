@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from prometheus_client import Gauge
+from prometheus_client import Counter, Gauge
 
 from .api import Vehicle
 
@@ -77,7 +77,8 @@ CHARGE_REMAINING = Gauge(
 )
 CHARGE_STATE = Gauge(
     "mazda6e_charge_state",
-    "1 for the current charge state (not_charging/charging/completed/paused/unknown), else 0.",
+    "1 for the current charge state "
+    "(not_charging/waiting/charging/completed/paused/unknown), else 0.",
     ("vin", "state"),
 )
 CHARGE_STATUS_CODE = Gauge(
@@ -101,6 +102,11 @@ WINDOW_OPEN_DEGREE = Gauge(
 UNLOCKED = Gauge("mazda6e_unlocked", "1 if this side's doors are unlocked.", ("vin", "side"))
 LAMP_ON = Gauge("mazda6e_lamp_on", "1 if the exterior lamp is on.", ("vin", "lamp"))
 TIRE_PRESSURE = Gauge("mazda6e_tire_pressure_kpa", "Tire pressure in kPa.", ("vin", "tire"))
+TIRE_WARNING_CODE = Gauge(
+    "mazda6e_tire_warning_code",
+    "Tire warning code from the car (0=ok, 1=warning, 2=low_pressure).",
+    ("vin", "tire"),
+)
 
 # --- cabin ---
 CABIN_TEMPERATURE = Gauge(
@@ -115,7 +121,7 @@ CABIN_HUMIDITY = Gauge("mazda6e_cabin_humidity_percent", "Cabin relative humidit
 CABIN_PM25 = Gauge("mazda6e_cabin_pm25_micrograms_per_cubic_meter", "Cabin PM2.5 in µg/m³.", _V)
 CLIMATE_FEATURE = Gauge(
     "mazda6e_climate_feature_on",
-    "1 if the feature (ac/defrost/steering_wheel_heater) is on.",
+    "1 if the feature (ac/defrost/rear_window_heater/steering_wheel_heater) is on.",
     ("vin", "feature"),
 )
 SEAT_MODE = Gauge(
@@ -137,6 +143,17 @@ LAST_SUCCESS = Gauge(
     "mazda6e_last_success_timestamp_seconds", "Unix time of the most recent successful poll."
 )
 VEHICLES = Gauge("mazda6e_vehicles", "Number of vehicles on the account.")
+MQTT_CONNECTED = Gauge(
+    "mazda6e_mqtt_connected", "1 if the persistent MQTT push connection is active, 0 otherwise."
+)
+MQTT_REPORTS_TOTAL = Counter(
+    "mazda6e_mqtt_reports_total",
+    "Mapped MQTT push reports applied since the process started.",
+)
+MQTT_LAST_REPORT = Gauge(
+    "mazda6e_mqtt_last_report_timestamp_seconds",
+    "Unix time of the most recent mapped MQTT push report.",
+)
 
 # The API's position names, in the order its door/window arrays use.
 POSITIONS = ("front_left", "front_right", "rear_left", "rear_right")
@@ -154,7 +171,7 @@ _LAMPS = {
     "right_turn": "rightTurn",
 }
 
-CHARGE_STATES = {0: "not_charging", 4: "completed", 6: "charging", 7: "paused"}
+CHARGE_STATES = {0: "not_charging", 1: "waiting", 4: "completed", 6: "charging", 7: "paused"}
 POWER_STATES = {0: "off", 1: "accessory", 2: "on"}
 VEHICLE_STATES = {1: "driving", 2: "parked"}
 SEAT_MODES = {0: "off", 1: "heating", 2: "ventilation"}
@@ -290,6 +307,7 @@ def update_vehicle(vehicle: Vehicle, status: dict, *, export_location: bool = Fa
 
     for position, key in _SIDE_KEYS.items():
         _set(TIRE_PRESSURE, _number(_get(status, "tire", key, "pressure")), vin, position)
+        _set(TIRE_WARNING_CODE, _number(_get(status, "tire", key, "status")), vin, position)
         seat = _get(status, "seat", key)
         if isinstance(seat, dict):
             _set_enum(SEAT_MODE, vin, seat.get("mode"), SEAT_MODES, position)
@@ -303,6 +321,7 @@ def update_vehicle(vehicle: Vehicle, status: dict, *, export_location: bool = Fa
     _set(CABIN_PM25, _number(hvac.get("insidePm25")), vin)
     _set(CLIMATE_FEATURE, _flag(hvac.get("acStatus")), vin, "ac")
     _set(CLIMATE_FEATURE, _flag(hvac.get("defrostStatus")), vin, "defrost")
+    _set(CLIMATE_FEATURE, _flag(hvac.get("rearDefrostStatus")), vin, "rear_window_heater")
 
     location = status.get("location")
     lat = _coordinate(location, _LATITUDE_KEYS) if export_location else None

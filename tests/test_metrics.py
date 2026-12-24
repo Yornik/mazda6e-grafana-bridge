@@ -150,3 +150,19 @@ def test_string_values_are_accepted(status):
 
     assert sample("mazda6e_battery_soc_percent", vin=VIN) == 77
     assert sample("mazda6e_range_km", vin=VIN) is None
+
+
+def test_waiting_charge_state_tire_warnings_and_rear_window_heater(status):
+    status["charge"]["chargeStatus"] = 1
+    status["tire"]["leftFront"]["status"] = 2
+    status["tire"]["rightFront"]["status"] = 1
+    status["hvac"]["rearDefrostStatus"] = 1
+    metrics.update_vehicle(VEHICLE, status)
+
+    assert sample("mazda6e_charge_state", vin=VIN, state="waiting") == 1
+    assert sample("mazda6e_charge_state", vin=VIN, state="unknown") == 0
+    assert sample("mazda6e_charging", vin=VIN) == 0
+    assert sample("mazda6e_tire_warning_code", vin=VIN, tire="front_left") == 2
+    assert sample("mazda6e_tire_warning_code", vin=VIN, tire="front_right") == 1
+    assert sample("mazda6e_tire_warning_code", vin=VIN, tire="rear_left") == 0
+    assert sample("mazda6e_climate_feature_on", vin=VIN, feature="rear_window_heater") == 1

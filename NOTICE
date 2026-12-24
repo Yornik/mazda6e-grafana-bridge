@@ -5,9 +5,10 @@ This product contains code adapted from home-assistant-mazda-6e
 (https://github.com/fano0001/home-assistant-mazda-6e), licensed under the
 Apache License, Version 2.0. Adapted: the API endpoints, request headers and
 payloads (mazda6e_bridge/api.py), the credential encryption
-(mazda6e_bridge/crypto.py) and the meaning of the vehicle-condition fields
-(mazda6e_bridge/metrics.py). The code was rewritten as a synchronous,
-read-only client; all vehicle-control commands were left out.
+(mazda6e_bridge/crypto.py), the read-only MQTT 5 push protocol and payload
+normalizer (mazda6e_bridge/mqtt.py), and the meaning of the vehicle-condition
+fields (mazda6e_bridge/metrics.py). The code is strictly read-only; all
+vehicle-control commands were left out.
 
 This is an independent, unofficial project, not made, endorsed or supported by
 Mazda Motor Corporation or Changan Automobile. Mazda, Mazda 6e and related
