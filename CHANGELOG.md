@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.0](https://github.com/Yornik/mazda6e-grafana-bridge/compare/v1.2.0...v1.3.0) (2026-12-24)
+
+
+### Features
+
+* add EU MQTT 5 push updates, waiting charge state and tire warnings ([#37](https://github.com/Yornik/mazda6e-grafana-bridge/issues/37)) ([5f74006](https://github.com/Yornik/mazda6e-grafana-bridge/commit/5f74006bb686386ac3ff3a4cfaf108c31b50bd67))
+
 ## [1.2.0](https://github.com/Yornik/mazda6e-grafana-bridge/compare/v1.1.0...v1.2.0) (2026-10-24)
 
 
