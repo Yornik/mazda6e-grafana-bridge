@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.1](https://github.com/Yornik/mazda6e-grafana-bridge/compare/v1.3.0...v1.3.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* **dashboard:** guard waiting query, fix tire warnings layout and MQTT stat ([#39](https://github.com/Yornik/mazda6e-grafana-bridge/issues/39)) ([ec0d6c7](https://github.com/Yornik/mazda6e-grafana-bridge/commit/ec0d6c7e80493ab8c55f80861c6b7b270e5be73a))
+
 ## [1.3.0](https://github.com/Yornik/mazda6e-grafana-bridge/compare/v1.2.0...v1.3.0) (2026-12-24)
 
 
