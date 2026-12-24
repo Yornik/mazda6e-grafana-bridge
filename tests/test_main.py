@@ -132,3 +132,59 @@ def test_verify_device_wrong_code(monkeypatch):
     fake = FakeVerifyClient(needs_code=True, verify_error=MazdaAuthError("nope"))
     monkeypatch.setattr(app, "MazdaClient", lambda *a, **k: fake)
     assert app.verify_device(_config(), read_code=lambda prompt: "0") == 1
+
+
+def test_config_mqtt_options_and_validation():
+    env = {"MAZDA_EMAIL": "a", "MAZDA_PASSWORD": "p", "MAZDA_DEVICE_ID": "d"}
+    default_cfg = app.Config(env)
+    default_cfg.validate()
+    assert default_cfg.enable_mqtt is True
+    assert default_cfg.mqtt_reconcile_interval == 900
+
+    disabled = app.Config({**env, "ENABLE_MQTT": "false", "MQTT_RECONCILE_INTERVAL_SECONDS": "600"})
+    disabled.validate()
+    assert disabled.enable_mqtt is False
+    assert disabled.mqtt_reconcile_interval == 600
+
+    with pytest.raises(SystemExit, match="MQTT_RECONCILE_INTERVAL_SECONDS"):
+        app.Config({**env, "MQTT_RECONCILE_INTERVAL_SECONDS": "30"}).validate()
+
+
+def test_mqtt_patch_updates_metrics_and_survives_older_https_snapshot():
+    fake = FakeClient()
+    poller = app.Poller(fake)
+    assert poller.poll_once(now=1000.0) == 1
+    assert sample("mazda6e_battery_soc_percent", vin=VIN) == 81
+
+    # Newer MQTT push arrives with updated SoC and rear window heater.
+    applied = poller.apply_mqtt_patch(
+        VEHICLE.vehicle_id,
+        {
+            "lastUpdatedAt": 1760000060000,
+            "vehicleStatus": {"soc": 84},
+            "hvac": {"rearDefrostStatus": 1},
+        },
+        now=1010.0,
+    )
+    assert applied is True
+    assert sample("mazda6e_battery_soc_percent", vin=VIN) == 84
+    assert sample("mazda6e_climate_feature_on", vin=VIN, feature="rear_window_heater") == 1
+    assert sample("mazda6e_mqtt_reports_total") == 1
+    assert sample("mazda6e_mqtt_last_report_timestamp_seconds") == 1010.0
+
+    # Stale HTTPS snapshot (older lastUpdatedAt, no rearDefrostStatus) must not
+    # overwrite the newer MQTT SoC or drop rearDefrostStatus.
+    assert poller.poll_once(now=1020.0) == 1
+    assert sample("mazda6e_battery_soc_percent", vin=VIN) == 84
+    assert sample("mazda6e_climate_feature_on", vin=VIN, feature="rear_window_heater") == 1
+
+    # Even when a newer HTTPS snapshot arrives (still omitting rearDefrostStatus),
+    # rearDefrostStatus is preserved while newer HTTPS SoC takes over.
+    fake.status = {
+        **STATUS,
+        "lastUpdatedAt": 1760000120000,
+        "vehicleStatus": {**STATUS["vehicleStatus"], "soc": 86},
+    }
+    assert poller.poll_once(now=1030.0) == 1
+    assert sample("mazda6e_battery_soc_percent", vin=VIN) == 86
+    assert sample("mazda6e_climate_feature_on", vin=VIN, feature="rear_window_heater") == 1

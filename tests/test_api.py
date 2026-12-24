@@ -10,6 +10,7 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from mazda6e_bridge import crypto
 from mazda6e_bridge.api import (
+    BASE_CA_EU,
     BASE_EU,
     DeviceNotVerified,
     MazdaAuthError,
@@ -24,6 +25,9 @@ CAR_VEHICLES = f"{BASE_EU}/cma-app-user/api/car/vehicles"
 CONDITION = f"{BASE_EU}/cma-app-car-condition/api/vehicle/condition/v2"
 SEND_CODE = f"{BASE_EU}/cma-app-user/api/send-email/device-login/send"
 VERIFY = f"{BASE_EU}/cma-app-user/api/login-device/email-verify"
+CA_FUNCS = f"{BASE_CA_EU}/user-apigw/vot-connect-conf-center/api/device/appGetCarConfFunc"
+CA_CONN = f"{BASE_CA_EU}/user-apigw/vot-connect-conf-center/api/device/getConnConf"
+CA_AUTH = f"{BASE_CA_EU}/user-apigw/vot-connect-auth-center/api/auth/getAuthTokenByUserId"
 
 
 def login_ok(token="t1", refresh="r1", verify=False):
@@ -194,3 +198,61 @@ def test_generated_public_key_is_2048_bit_rsa():
 
 def test_server_key_loads():
     assert crypto.encrypt_credential("x")
+
+
+@responses.activate
+def test_legacy_vehicle_error_falls_back_to_car_route():
+    responses.post(LOGIN, json=login_ok())
+    responses.post(VEHICLES, status=404)
+    responses.post(
+        CAR_VEHICLES,
+        json={"success": True, "data": [{"carId": 99, "vin": "VIN99", "modelName": "Mazda 6e"}]},
+    )
+    assert [v.vin for v in client().get_vehicles()] == ["VIN99"]
+
+
+@responses.activate
+def test_get_mqtt_config_bootstraps_eu_thu_device_and_renews_token():
+    responses.post(LOGIN, json=login_ok(token="prefix|tsp-1"))
+    responses.post(CA_FUNCS, json={"success": False, "code": "APP_1_1_02_004"})
+    responses.post(
+        REFRESH, json={"success": True, "data": {"token": "prefix|tsp-2", "refreshToken": "r2"}}
+    )
+    responses.post(
+        CA_FUNCS,
+        json={
+            "success": True,
+            "data": [
+                {
+                    "children": [
+                        {
+                            "msgType": "commands",
+                            "serviceCode": "THU_Service",
+                            "deviceId": "thu-cloud-id",
+                        }
+                    ]
+                }
+            ],
+        },
+    )
+    responses.post(CA_CONN, json={"success": True, "data": {"mqttConnectionInfos": []}})
+    responses.post(CA_AUTH, json={"success": True, "data": {"authToken": "mqtt-secret"}})
+
+    config, mqtt_token = client().get_mqtt_config(4711)
+    assert config == {"mqttConnectionInfos": []}
+    assert mqtt_token == "mqtt-secret"
+    conn_call = next(c for c in responses.calls if c.request.url == CA_CONN)
+    assert conn_call.request.headers["X-Tsp-User-Token"] == "tsp-2"
+    assert json.loads(conn_call.request.body) == {"deviceType": "1", "deviceId": "thu-cloud-id"}
+
+
+@responses.activate
+def test_get_mqtt_config_rejects_bad_device_id_and_missing_cloud_device():
+    bad = MazdaClient("me@example.com", "pw", "not-a-uuid")
+    with pytest.raises(MazdaError, match="32-character"):
+        bad.get_mqtt_config(4711)
+
+    responses.post(LOGIN, json=login_ok(token="prefix|tsp-1"))
+    responses.post(CA_FUNCS, json={"success": True, "data": []})
+    with pytest.raises(MazdaError, match="cloud device is missing"):
+        client().get_mqtt_config(4711)

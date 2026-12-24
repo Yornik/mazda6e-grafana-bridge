@@ -6,7 +6,13 @@ import pytest
 import responses
 
 from mazda6e_bridge.api import BASE_EU, READ_ONLY_PATHS, MazdaClient, ReadOnlyViolation
-from scripts.check_read_only import EXPECTED_PATHS, check_package, check_source
+from mazda6e_bridge.mqtt import ALLOWED_MQTT_PUBLISH_SUFFIXES, _publish_packet
+from scripts.check_read_only import (
+    EXPECTED_MQTT_PUBLISH_SUFFIXES,
+    EXPECTED_PATHS,
+    check_package,
+    check_source,
+)
 
 
 def test_package_passes_the_guard():
@@ -15,6 +21,18 @@ def test_package_passes_the_guard():
 
 def test_allowlist_is_pinned():
     assert READ_ONLY_PATHS == EXPECTED_PATHS
+    assert ALLOWED_MQTT_PUBLISH_SUFFIXES == EXPECTED_MQTT_PUBLISH_SUFFIXES
+
+
+def test_mqtt_refuses_non_login_publish_topics():
+    assert _publish_packet("$vdp/dev1/loginout/req", {"ok": True})
+    for forbidden in (
+        "$vdp/dev1/commands/req",
+        "$vdp/dev1/properties/set/req",
+        "$vdp/dev1/properties/get/req",
+    ):
+        with pytest.raises(ReadOnlyViolation):
+            _publish_packet(forbidden, {"cmd": "unlock"})
 
 
 @responses.activate
@@ -42,6 +60,8 @@ def test_violation_is_not_swallowed_as_a_mazda_error():
         "key.decrypt(blob, padding)",
         "der = key.private_bytes(enc, fmt, alg)",
         "control_pin = env['PIN']",
+        'TOPIC = "$vdp/dev/commands/req"',
+        'TOPIC = "$vdp/dev/properties/set/req"',
     ],
 )
 def test_guard_catches_write_side_code(source):

@@ -1,9 +1,9 @@
 # mazda6e-grafana-bridge
 
 A Prometheus exporter for the **Mazda 6e** cloud API, plus a Grafana dashboard
-for it. It logs in with the Mazda app account, polls the car's condition on an
-interval and publishes battery, charging, driving, body, cabin and tire state
-as Prometheus metrics.
+for it. It logs in with the Mazda app account, keeps a read-only MQTT 5 push
+connection for live updates with periodic HTTPS reconciliation, and publishes
+battery, charging, driving, body, cabin and tire state as Prometheus metrics.
 
 > [!WARNING]
 > **The secrets you give it can control your car.** This bridge only reads,
@@ -50,27 +50,31 @@ the Home Assistant integration. See [NOTICE](NOTICE).
 Read-only rests on three layers. You can check each one yourself in a few
 minutes:
 
-1. **No write code.** Only seven endpoints exist in the package: log in, send
-   and check the device email code, refresh the token, list vehicles, read the
-   vehicle condition. The command routes (`car-control`, `security-code`,
-   `serial-no`, …) and the code that signs commands were never ported.
-2. **Runtime allowlist.** Every request goes through one function,
+1. **No write code.** Only ten HTTPS endpoints exist in the package: log in,
+   send and check the device email code, refresh the token, list vehicles, read
+   the vehicle condition, and bootstrap the read-only MQTT push connection. The
+   command routes (`car-control`, `security-code`, `serial-no`, …) and the code
+   that signs commands were never ported.
+2. **Runtime allowlist.** Every HTTP request goes through one function,
    `MazdaClient._post_raw`, which raises `ReadOnlyViolation` for any path not
    in `READ_ONLY_PATHS` ([`api.py`](mazda6e_bridge/api.py)) before anything
-   is sent. That error deliberately isn't caught, so the process stops instead
-   of carrying on.
+   is sent. Over MQTT, `_publish_packet` ([`mqtt.py`](mazda6e_bridge/mqtt.py))
+   refuses every topic outside `ALLOWED_MQTT_PUBLISH_SUFFIXES` (only the
+   `loginout/req` session-key handshake). `ReadOnlyViolation` deliberately isn't
+   caught, so the process stops instead of carrying on.
 3. **CI guard.** The `Read-only guard` job runs
    [`scripts/check_read_only.py`](scripts/check_read_only.py) on every pull
    request and before every release. It fails if:
-   - the allowlist differs from the copy pinned in the script;
+   - the HTTPS or MQTT allowlist differs from the copy pinned in the script;
    - any string in the code looks like an API path that isn't allowlisted;
-   - any string or name refers to a command route or field (`car-control`,
-     `security-code`, `rcToken`, `control_pin`, …);
+   - any string or name refers to a command route, MQTT command/set topic or
+     write-side field (`car-control`, `security-code`, `rcToken`,
+     `control_pin`, `/commands/`, `/properties/set/`, …);
    - anything calls `.sign()` or `.decrypt()`, or saves a private key;
    - the HTTP session is used anywhere other than `_post_raw`.
 
    Tests also prove the guard catches each of these, and that the client
-   refuses a door-unlock path without sending anything.
+   refuses a door-unlock path and MQTT command topics without sending anything.
 
 **One caveat, stated plainly.** Mazda's login call requires a public key that
 it would use to verify signed commands. The bridge generates a fresh key pair
@@ -94,7 +98,7 @@ All per-vehicle series carry a `vin` label.
 | `mazda6e_power_state` | `state` | One-hot: `off` / `accessory` / `on` / `unknown` |
 | `mazda6e_online` | | `1` if the car is connected to the Mazda cloud |
 | `mazda6e_status_updated_timestamp_seconds` | | When the car last reported to the cloud |
-| `mazda6e_charge_state` | `state` | One-hot: `not_charging` / `charging` / `completed` / `paused` / `unknown` |
+| `mazda6e_charge_state` | `state` | One-hot: `not_charging` / `waiting` / `charging` / `completed` / `paused` / `unknown` |
 | `mazda6e_charging` | | `1` while charging |
 | `mazda6e_charge_target_soc_percent` | | Charge limit in % |
 | `mazda6e_charge_status_code` | | `chargeStatus` as the car sends it. Use it to decode a state that `mazda6e_charge_state` shows as `unknown`. |
@@ -108,17 +112,21 @@ All per-vehicle series carry a `vin` label.
 | `mazda6e_unlocked` | `side` | `driver`, `passenger` |
 | `mazda6e_lamp_on` | `lamp` | `low_beam`, `high_beam`, `position`, `left_turn`, `right_turn` |
 | `mazda6e_tire_pressure_kpa` | `tire` | Same positions as doors, without the trunk |
+| `mazda6e_tire_warning_code` | `tire` | Tire warning code (`0` = OK, `1` = warning, `2` = low pressure) |
 | `mazda6e_cabin_temperature_celsius` | `sensor` | `inside`, `cockpit` |
 | `mazda6e_climate_target_temperature_celsius` | | Remote climate target |
 | `mazda6e_cabin_humidity_percent` | | Cabin humidity |
 | `mazda6e_cabin_pm25_micrograms_per_cubic_meter` | | Cabin PM2.5 |
-| `mazda6e_climate_feature_on` | `feature` | `ac`, `defrost`, `steering_wheel_heater` |
+| `mazda6e_climate_feature_on` | `feature` | `ac`, `defrost`, `rear_window_heater` (MQTT), `steering_wheel_heater` |
 | `mazda6e_seat_mode` / `mazda6e_seat_level` | `seat`, (`mode`) | Seat heating/ventilation |
 | `mazda6e_location_latitude_degrees` / `..._longitude_degrees` | | Only with `EXPORT_LOCATION=true`, and only if the car reports a position. See [Location](#location). |
 | `mazda6e_scrape_success` | — | `1` if the last poll succeeded |
 | `mazda6e_last_success_timestamp_seconds` | — | Time of the last successful poll |
 | `mazda6e_vehicle_scrape_success` | | Per-vehicle result of the last poll |
 | `mazda6e_vehicles` | — | Vehicles on the account |
+| `mazda6e_mqtt_connected` | — | `1` while the MQTT 5 push connection is active |
+| `mazda6e_mqtt_reports_total` | — | Mapped MQTT push reports applied since process start |
+| `mazda6e_mqtt_last_report_timestamp_seconds` | — | Time of the last mapped MQTT push report |
 
 The exporter only publishes fields the car actually reports. If a field
 disappears, its series is removed, so a missing reading never shows as `0`.
@@ -130,14 +138,20 @@ disappears, its series is removed, so a missing reading never shows as `0`.
 | `MAZDA_EMAIL` | _(required)_ | Mazda app account email |
 | `MAZDA_PASSWORD` | _(required)_ | Mazda app account password |
 | `MAZDA_DEVICE_ID` | _(required)_ | A UUID that identifies this exporter to Mazda. Generate it once and keep it. |
-| `POLL_INTERVAL_SECONDS` | `300` | Seconds between polls (minimum 60) |
+| `POLL_INTERVAL_SECONDS` | `300` | Seconds between HTTPS polls when MQTT is disabled or disconnected (minimum 60) |
+| `ENABLE_MQTT` | `true` | Keep a persistent read-only MQTT 5 TLS connection for real-time updates (falls back to HTTPS polling on disconnect) |
+| `MQTT_RECONCILE_INTERVAL_SECONDS` | `900` | Seconds between full HTTPS reconciliation polls while MQTT is connected (minimum 60) |
 | `LISTEN_PORT` | `9120` | Port the `/metrics` endpoint listens on |
 | `EXPORT_LOCATION` | `false` | Publish the car's GPS position, if it reports one. See [Location](#location). |
 | `REQUEST_TIMEOUT_SECONDS` | `30` | Timeout for each HTTP call to Mazda |
 | `MAZDA_API_BASE_URL` | Europe backend | Override for testing only |
+| `MAZDA_CA_API_BASE_URL` | Europe CA backend | Override for testing only |
 
-Only the **Europe** backend is supported. Asian accounts read their status over
-MQTT, which this exporter doesn't implement.
+Only the **Europe** backend is supported. With `ENABLE_MQTT=true`, the bridge
+opens a persistent MQTT 5 over TLS (`:8883`) session for live push updates and
+reconciles with full HTTPS snapshots every `MQTT_RECONCILE_INTERVAL_SECONDS`.
+If MQTT drops, it reconnects with backoff and falls back to HTTPS polling every
+`POLL_INTERVAL_SECONDS`. Asian accounts are not implemented.
 
 ### Location
 

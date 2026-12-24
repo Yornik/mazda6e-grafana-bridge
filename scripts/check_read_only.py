@@ -7,11 +7,13 @@ rather than promised. Over every module in mazda6e_bridge/ this asserts:
 1. The endpoint allowlist (api.READ_ONLY_PATHS) is exactly the set pinned
    below. Adding a path means changing both files, which a reviewer sees.
 2. Every API-path-looking string in the code is on that list.
-3. No string or name mentions a vehicle-control route or field
-   (car-control, security-code, serial-no, rcToken, ...).
-4. Nothing can sign a command: no .sign() or .decrypt() call, and no private
+3. The MQTT publish allowlist (mqtt.ALLOWED_MQTT_PUBLISH_SUFFIXES) is exactly
+   the loginout handshake pinned below.
+4. No string or name mentions a vehicle-control route, MQTT command/set topic
+   or write-side field (car-control, security-code, serial-no, rcToken, ...).
+5. Nothing can sign a command: no .sign() or .decrypt() call, and no private
    key is ever serialized, so the key registered at login dies with the process.
-5. One HTTP choke point: the session is used in exactly one place
+6. One HTTP choke point: the session is used in exactly one place
    (MazdaClient._post_raw, which enforces the allowlist at runtime as well).
 
 Only syntax is inspected (strings, names, attributes), never comments, so the
@@ -27,7 +29,7 @@ from pathlib import Path
 PACKAGE = Path(__file__).resolve().parent.parent / "mazda6e_bridge"
 
 # The pinned copy. Keep it in step with READ_ONLY_PATHS in mazda6e_bridge/api.py,
-# and only ever with endpoints that read.
+# and only ever with endpoints that read or bootstrap read-only MQTT push.
 EXPECTED_PATHS = frozenset(
     {
         "/cma-app-auth/api/login/email-pass-in/v2",
@@ -37,8 +39,15 @@ EXPECTED_PATHS = frozenset(
         "/cma-app-user/api/vehicle/vehicles",
         "/cma-app-user/api/car/vehicles",
         "/cma-app-car-condition/api/vehicle/condition/v2",
+        "/user-apigw/vot-connect-conf-center/api/device/appGetCarConfFunc",
+        "/user-apigw/vot-connect-conf-center/api/device/getConnConf",
+        "/user-apigw/vot-connect-auth-center/api/auth/getAuthTokenByUserId",
     }
 )
+
+# Pinned copy of mqtt.ALLOWED_MQTT_PUBLISH_SUFFIXES. Only the loginout request
+# is allowed so the broker returns the session AES key for decrypting reports.
+EXPECTED_MQTT_PUBLISH_SUFFIXES = frozenset({"/loginout/req"})
 
 # Fragments of the write side of the API, taken from the Home Assistant
 # integration this was ported from. Matched case-insensitively.
@@ -57,6 +66,8 @@ FORBIDDEN_FRAGMENTS = (
     "control_private_key",
     "sign_control",
     "decrypt_control",
+    "/commands/",
+    "/properties/set/",
 )
 
 # Calls that would sign a command or recover a control serial, or keep the
@@ -124,11 +135,16 @@ def check_package(package: Path = PACKAGE) -> list[str]:
 
     sys.path.insert(0, str(package.parent))
     from mazda6e_bridge.api import READ_ONLY_PATHS
+    from mazda6e_bridge.mqtt import ALLOWED_MQTT_PUBLISH_SUFFIXES
 
     if READ_ONLY_PATHS != EXPECTED_PATHS:
         added = sorted(READ_ONLY_PATHS - EXPECTED_PATHS)
         removed = sorted(EXPECTED_PATHS - READ_ONLY_PATHS)
         problems.append(f"READ_ONLY_PATHS changed: added {added}, removed {removed}")
+    if ALLOWED_MQTT_PUBLISH_SUFFIXES != EXPECTED_MQTT_PUBLISH_SUFFIXES:
+        added = sorted(ALLOWED_MQTT_PUBLISH_SUFFIXES - EXPECTED_MQTT_PUBLISH_SUFFIXES)
+        removed = sorted(EXPECTED_MQTT_PUBLISH_SUFFIXES - ALLOWED_MQTT_PUBLISH_SUFFIXES)
+        problems.append(f"ALLOWED_MQTT_PUBLISH_SUFFIXES changed: added {added}, removed {removed}")
     return problems
 
 
@@ -139,7 +155,10 @@ def main() -> int:
     if problems:
         print(f"read-only guard: {len(problems)} problem(s)")
         return 1
-    print(f"read-only guard: OK ({len(EXPECTED_PATHS)} allowlisted read endpoints)")
+    print(
+        f"read-only guard: OK ({len(EXPECTED_PATHS)} allowlisted read endpoints, "
+        f"{len(EXPECTED_MQTT_PUBLISH_SUFFIXES)} MQTT handshake topic)"
+    )
     return 0
 
 
